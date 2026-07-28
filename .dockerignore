@@ -1,0 +1,10 @@
+.git
+.next
+.vinext
+.wrangler
+node_modules
+release
+outputs
+work
+*.log
+.DS_Store

@@ -1,0 +1,12 @@
+[
+  {
+    "audio_id": "JP_0001",
+    "audio_file": "JP_0001.wav",
+    "reference_text": "お客様の田中太郎様、ご登録住所は東京都新宿区です。"
+  },
+  {
+    "audio_id": "JP_0002",
+    "audio_file": "JP_0002.wav",
+    "reference_text": "保険証券番号はAB123456、お電話番号は090-1234-5678です。"
+  }
+]
