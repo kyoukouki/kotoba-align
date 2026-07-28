@@ -3,7 +3,7 @@ import "./globals.css";
 
 const siteUrl =
   process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000";
-const basePath = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
+const socialImage = `${siteUrl.replace(/\/$/, "")}/og-v2.png`;
 
 const title = "Kotoba Align — 日语音频区间标注";
 const description =
@@ -16,14 +16,14 @@ export const metadata: Metadata = {
   openGraph: {
     title,
     description,
-    images: [`${basePath}/og-v2.png`],
+    images: [socialImage],
     type: "website",
   },
   twitter: {
     card: "summary_large_image",
     title,
     description,
-    images: [`${basePath}/og-v2.png`],
+    images: [socialImage],
   },
 };
 
