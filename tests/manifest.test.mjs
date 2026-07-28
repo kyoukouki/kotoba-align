@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { baseName, parseManifest } from "../app/manifest.ts";
+import { baseName, parseManifest } from "../app/task-manifest.ts";
 
 test("parses quoted CSV manifests", () => {
   const rows = parseManifest(

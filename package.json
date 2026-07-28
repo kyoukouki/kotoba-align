@@ -9,8 +9,9 @@
   "scripts": {
     "dev": "vinext dev",
     "build": "vinext build",
+    "build:vercel": "next build",
     "start": "node server.mjs",
-    "test": "npm run build && node --test tests/*.test.mjs",
+    "test": "npm run build:vercel && node --test tests/*.test.mjs",
     "lint": "eslint . --ignore-pattern dist --ignore-pattern .next --ignore-pattern **/._*"
   },
   "dependencies": {

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import WaveSurfer from "wavesurfer.js";
 import RegionsPlugin from "wavesurfer.js/dist/plugins/regions.esm.js";
-import { baseName, parseManifest } from "./manifest";
+import { baseName, parseManifest } from "./task-manifest";
 
 type EntityType =
   | "person"
@@ -42,7 +42,8 @@ type Region = ReturnType<
 >[number];
 
 const DEMO_TASK_ID = "JP_0001";
-const DEMO_AUDIO = "/demo.wav";
+const DEPLOY_BASE_PATH = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
+const DEMO_AUDIO = `${DEPLOY_BASE_PATH}/demo.wav`;
 const DEMO_TEXT =
   "お客様の田中太郎様、ご登録住所は東京都新宿区西新宿一丁目です。保険証券番号はAB123456、お電話番号は090-1234-5678です。";
 const SNAP_GRID_SECONDS = 0.05;
