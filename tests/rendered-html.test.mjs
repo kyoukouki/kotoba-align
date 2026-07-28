@@ -15,6 +15,10 @@ test("renders the Kotoba Align annotation workspace", async () => {
   assert.match(html, /整批导出/);
   assert.match(html, /标记完成/);
   assert.match(html, /生日/);
+  assert.match(html, /金额/);
+  assert.match(html, /保险公司名/);
+  assert.match(html, /自定义/);
+  assert.match(html, /载入并开始标注/);
   assert.match(html, /边界自动吸附/);
   assert.match(html, /双指捏合缩放/);
   assert.doesNotMatch(html, /登录|注册|Sign in/);

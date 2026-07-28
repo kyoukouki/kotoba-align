@@ -5,12 +5,25 @@ import WaveSurfer from "wavesurfer.js";
 import RegionsPlugin from "wavesurfer.js/dist/plugins/regions.esm.js";
 import { baseName, parseManifest } from "./task-manifest";
 
-type EntityType =
+type BuiltInEntityType =
   | "person"
   | "birthday"
   | "address"
   | "phone"
-  | "policy_number";
+  | "policy_number"
+  | "amount"
+  | "insurance_company";
+
+type EntityType = string;
+
+type EntityOption = {
+  value: EntityType;
+  label: string;
+  short: string;
+  color: string;
+  tint: string;
+  isCustom?: boolean;
+};
 
 type TextSelection = {
   start: number;
@@ -23,6 +36,7 @@ type Segment = TextSelection & {
   startMs: number;
   endMs: number;
   entityType: EntityType;
+  entityLabel?: string;
 };
 
 type TaskStatus = "pending" | "in_progress" | "completed";
@@ -48,14 +62,11 @@ const DEMO_TEXT =
   "お客様の田中太郎様、ご登録住所は東京都新宿区西新宿一丁目です。保険証券番号はAB123456、お電話番号は090-1234-5678です。";
 const SNAP_GRID_SECONDS = 0.05;
 const MIN_REGION_SECONDS = 0.05;
+const CUSTOM_ENTITY_STORAGE_KEY = "kotoba-align:custom-entity-types";
 
-const ENTITY_OPTIONS: Array<{
-  value: EntityType;
-  label: string;
-  short: string;
-  color: string;
-  tint: string;
-}> = [
+const BUILT_IN_ENTITY_OPTIONS: Array<
+  EntityOption & { value: BuiltInEntityType }
+> = [
   {
     value: "person",
     label: "人名",
@@ -91,11 +102,38 @@ const ENTITY_OPTIONS: Array<{
     color: "#7b67c7",
     tint: "rgba(123, 103, 199, 0.22)",
   },
+  {
+    value: "amount",
+    label: "金额",
+    short: "额",
+    color: "#b56f2f",
+    tint: "rgba(181, 111, 47, 0.22)",
+  },
+  {
+    value: "insurance_company",
+    label: "保险公司名",
+    short: "司",
+    color: "#39759b",
+    tint: "rgba(57, 117, 155, 0.22)",
+  },
 ];
 
-const entityMap = Object.fromEntries(
-  ENTITY_OPTIONS.map((option) => [option.value, option]),
-) as Record<EntityType, (typeof ENTITY_OPTIONS)[number]>;
+const CUSTOM_ENTITY_STYLES = [
+  { color: "#9b5d86", tint: "rgba(155, 93, 134, 0.22)" },
+  { color: "#487e64", tint: "rgba(72, 126, 100, 0.22)" },
+  { color: "#9a6541", tint: "rgba(154, 101, 65, 0.22)" },
+  { color: "#536da8", tint: "rgba(83, 109, 168, 0.22)" },
+  { color: "#8d7540", tint: "rgba(141, 117, 64, 0.22)" },
+];
+
+const FALLBACK_ENTITY_OPTION: EntityOption = {
+  value: "custom_unknown",
+  label: "自定义类型",
+  short: "自",
+  color: "#6d7774",
+  tint: "rgba(109, 119, 116, 0.2)",
+  isCustom: true,
+};
 
 function formatTime(milliseconds: number) {
   const totalSeconds = milliseconds / 1000;
@@ -132,7 +170,6 @@ function getTextSelection(
 
 function validSegments(value: unknown): Segment[] {
   if (!Array.isArray(value)) return [];
-  const entityTypes = new Set(ENTITY_OPTIONS.map((option) => option.value));
   return value.filter((candidate): candidate is Segment => {
     if (!candidate || typeof candidate !== "object") return false;
     const segment = candidate as Partial<Segment>;
@@ -144,9 +181,30 @@ function validSegments(value: unknown): Segment[] {
       typeof segment.startMs === "number" &&
       typeof segment.endMs === "number" &&
       typeof segment.entityType === "string" &&
-      entityTypes.has(segment.entityType as EntityType)
+      segment.entityType.trim().length > 0 &&
+      segment.entityType.length <= 100
     );
   });
+}
+
+function validCustomEntityOptions(value: unknown): EntityOption[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((candidate): candidate is EntityOption => {
+      if (!candidate || typeof candidate !== "object") return false;
+      const option = candidate as Partial<EntityOption>;
+      return (
+        typeof option.value === "string" &&
+        option.value.startsWith("custom_") &&
+        typeof option.label === "string" &&
+        option.label.trim().length > 0 &&
+        typeof option.short === "string" &&
+        typeof option.color === "string" &&
+        typeof option.tint === "string"
+      );
+    })
+    .slice(0, 20)
+    .map((option) => ({ ...option, isCustom: true }));
 }
 
 export default function Home() {
@@ -161,6 +219,7 @@ export default function Home() {
   const objectUrlsRef = useRef(new Set<string>());
   const waveReadyRef = useRef(false);
   const zoomRef = useRef(48);
+  const entityOptionsRef = useRef<EntityOption[]>(BUILT_IN_ENTITY_OPTIONS);
 
   const [tasks, setTasks] = useState<AnnotationTask[]>([
     {
@@ -182,6 +241,12 @@ export default function Home() {
   const [activeRegionId, setActiveRegionId] = useState<string | null>(null);
   const [selectedText, setSelectedText] = useState<TextSelection | null>(null);
   const [entityType, setEntityType] = useState<EntityType>("person");
+  const [customEntityOptions, setCustomEntityOptions] = useState<
+    EntityOption[]
+  >([]);
+  const [customEntityName, setCustomEntityName] = useState("");
+  const [isCustomEntityEditorOpen, setIsCustomEntityEditorOpen] =
+    useState(false);
   const [durationMs, setDurationMs] = useState(0);
   const [currentTimeMs, setCurrentTimeMs] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -197,6 +262,26 @@ export default function Home() {
   const [pendingManifest, setPendingManifest] = useState<File | null>(null);
   const [pendingBatchAudio, setPendingBatchAudio] = useState<File[]>([]);
   const [isImporting, setIsImporting] = useState(false);
+
+  const entityOptions = useMemo(
+    () => [...BUILT_IN_ENTITY_OPTIONS, ...customEntityOptions],
+    [customEntityOptions],
+  );
+
+  const entityMap = useMemo(
+    () =>
+      Object.fromEntries(
+        entityOptions.map((option) => [option.value, option]),
+      ) as Record<string, EntityOption>,
+    [entityOptions],
+  );
+
+  const entityOptionFor = useCallback(
+    (value: EntityType) =>
+      entityOptionsRef.current.find((option) => option.value === value) ??
+      FALLBACK_ENTITY_OPTION,
+    [],
+  );
 
   const activeSegment = useMemo(
     () => segments.find((segment) => segment.id === activeRegionId) ?? null,
@@ -353,7 +438,24 @@ export default function Home() {
   );
 
   useEffect(() => {
+    entityOptionsRef.current = entityOptions;
+  }, [entityOptions]);
+
+  useEffect(() => {
     const frame = window.requestAnimationFrame(() => {
+      const storedEntityOptions = window.localStorage.getItem(
+        CUSTOM_ENTITY_STORAGE_KEY,
+      );
+      if (storedEntityOptions) {
+        try {
+          setCustomEntityOptions(
+            validCustomEntityOptions(JSON.parse(storedEntityOptions)),
+          );
+        } catch {
+          window.localStorage.removeItem(CUSTOM_ENTITY_STORAGE_KEY);
+        }
+      }
+
       const stored = window.localStorage.getItem(
         `kotoba-align:${DEMO_TASK_ID}`,
       );
@@ -390,6 +492,14 @@ export default function Home() {
       urls.clear();
     };
   }, []);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    window.localStorage.setItem(
+      CUSTOM_ENTITY_STORAGE_KEY,
+      JSON.stringify(customEntityOptions),
+    );
+  }, [customEntityOptions, hydrated]);
 
   useEffect(() => {
     if (!hydrated) return;
@@ -442,7 +552,7 @@ export default function Home() {
       wave.zoom(zoomRef.current);
       setDurationMs(Math.round(duration * 1000));
       for (const segment of segmentsRef.current) {
-        const style = entityMap[segment.entityType];
+        const style = entityOptionFor(segment.entityType);
         regions.addRegion({
           id: segment.id,
           start: segment.startMs / 1000,
@@ -527,7 +637,7 @@ export default function Home() {
       previousDraftRegionRef.current = null;
       waveReadyRef.current = false;
     };
-  }, [audioUrl, snapRegionBoundaries]);
+  }, [audioUrl, entityOptionFor, snapRegionBoundaries]);
 
   useEffect(() => {
     if (waveReadyRef.current) waveRef.current?.zoom(zoom);
@@ -581,6 +691,55 @@ export default function Home() {
     );
   };
 
+  const addCustomEntityType = () => {
+    const label = customEntityName.trim().replace(/\s+/g, " ");
+    if (!label) {
+      setNotice("请输入自定义实体类型名称。");
+      return;
+    }
+    if (label.length > 24) {
+      setNotice("自定义实体类型名称请控制在 24 个字符以内。");
+      return;
+    }
+
+    const existing = entityOptions.find(
+      (option) => option.label.toLocaleLowerCase() === label.toLocaleLowerCase(),
+    );
+    if (existing) {
+      setEntityType(existing.value);
+      setCustomEntityName("");
+      setIsCustomEntityEditorOpen(false);
+      setNotice(`“${existing.label}”已存在，已为你选中。`);
+      return;
+    }
+    if (customEntityOptions.length >= 20) {
+      setNotice("当前浏览器最多可保存 20 个自定义实体类型。");
+      return;
+    }
+
+    const style =
+      CUSTOM_ENTITY_STYLES[
+        customEntityOptions.length % CUSTOM_ENTITY_STYLES.length
+      ];
+    const value = `custom_${Date.now().toString(36)}_${Math.random()
+      .toString(36)
+      .slice(2, 7)}`;
+    const nextOption: EntityOption = {
+      value,
+      label,
+      short: Array.from(label)[0] ?? "自",
+      ...style,
+      isCustom: true,
+    };
+
+    entityOptionsRef.current = [...entityOptionsRef.current, nextOption];
+    setCustomEntityOptions((current) => [...current, nextOption]);
+    setEntityType(value);
+    setCustomEntityName("");
+    setIsCustomEntityEditorOpen(false);
+    setNotice(`已添加并选中自定义类型“${label}”。`);
+  };
+
   const bindSelection = useCallback(() => {
     const region = activeRegion();
     if (!region || !selectedText) return;
@@ -617,6 +776,7 @@ export default function Home() {
       endMs,
       ...selectedText,
       entityType,
+      entityLabel: entityOptionFor(entityType).label,
     };
 
     setSegments((current) => {
@@ -628,7 +788,7 @@ export default function Home() {
         : [...current, nextSegment];
     });
 
-    const style = entityMap[entityType];
+    const style = entityOptionFor(entityType);
     region.setOptions({
       color: style.tint,
       content: style.short,
@@ -641,7 +801,14 @@ export default function Home() {
         ? "标注已更新并保存到本机草稿。"
         : "标注已绑定并保存。继续拖选下一个音频区间。",
     );
-  }, [activeRegion, activeSegment, entityType, segments, selectedText]);
+  }, [
+    activeRegion,
+    activeSegment,
+    entityOptionFor,
+    entityType,
+    segments,
+    selectedText,
+  ]);
 
   const deleteSegment = (segmentId: string) => {
     regionsRef.current
@@ -661,11 +828,15 @@ export default function Home() {
     setSegments((current) =>
       current.map((segment) =>
         segment.id === segmentId
-          ? { ...segment, entityType: nextType }
+          ? {
+              ...segment,
+              entityType: nextType,
+              entityLabel: entityOptionFor(nextType).label,
+            }
           : segment,
       ),
     );
-    const style = entityMap[nextType];
+    const style = entityOptionFor(nextType);
     regionsRef.current
       ?.getRegions()
       .find((region) => region.id === segmentId)
@@ -674,6 +845,7 @@ export default function Home() {
 
   const selectSegment = (segment: Segment) => {
     setActiveRegionId(segment.id);
+    setEntityType(segment.entityType);
     const region = regionsRef.current
       ?.getRegions()
       .find((candidate) => candidate.id === segment.id);
@@ -909,6 +1081,8 @@ export default function Home() {
         text_end: segment.end,
         text: segment.text,
         entity_type: segment.entityType,
+        entity_label:
+          segment.entityLabel ?? entityOptionFor(segment.entityType).label,
       })),
   });
 
@@ -1033,7 +1207,9 @@ export default function Home() {
       selectedText &&
       index >= selectedText.start &&
       index < selectedText.end;
-    const option = segment ? entityMap[segment.entityType] : null;
+    const option = segment
+      ? entityMap[segment.entityType] ?? FALLBACK_ENTITY_OPTION
+      : null;
 
     return (
       <span
@@ -1158,38 +1334,65 @@ export default function Home() {
                 <div className="import-panel-heading">
                   <div>
                     <strong>单条导入</strong>
-                    <span>临时补充或快速试标</span>
+                    <span>适合临时补充、返工或快速试标</span>
                   </div>
                 </div>
                 <div className="task-setup-grid">
-                  <label>
+                  <label className="setup-id">
                     <span>任务编号</span>
                     <input
+                      placeholder="例如：JP_0001"
                       value={setupTaskId}
                       onChange={(event) => setSetupTaskId(event.target.value)}
                     />
                   </label>
-                  <label>
-                    <span>选择音频</span>
-                    <input
-                      accept="audio/*"
-                      onChange={(event) =>
-                        setPendingAudio(event.target.files?.[0] ?? null)
-                      }
-                      type="file"
-                    />
-                  </label>
+                  <div className="setup-audio">
+                    <span className="setup-field-label">音频文件</span>
+                    <label className="file-picker">
+                      <input
+                        accept="audio/*"
+                        onChange={(event) =>
+                          setPendingAudio(event.target.files?.[0] ?? null)
+                        }
+                        type="file"
+                      />
+                      <span className="file-picker-action">选择文件</span>
+                      <span
+                        className={[
+                          "file-picker-name",
+                          pendingAudio ? "has-file" : "",
+                        ]
+                          .filter(Boolean)
+                          .join(" ")}
+                        title={pendingAudio?.name}
+                      >
+                        {pendingAudio?.name ?? "尚未选择音频"}
+                      </span>
+                    </label>
+                  </div>
                   <label className="setup-text">
                     <span>完整参考文本</span>
                     <textarea
-                      rows={3}
+                      placeholder="粘贴与音频对应的完整参考文本"
+                      rows={4}
                       value={setupText}
                       onChange={(event) => setSetupText(event.target.value)}
                     />
                   </label>
-                  <button className="button button-dark" onClick={applyTaskSetup}>
-                    载入单条
-                  </button>
+                  <div className="single-import-footer">
+                    <span>音频仅在当前浏览器读取，不会上传服务器。</span>
+                    <button
+                      className="button button-dark"
+                      disabled={
+                        !setupTaskId.trim() ||
+                        !setupText.trim() ||
+                        !pendingAudio
+                      }
+                      onClick={applyTaskSetup}
+                    >
+                      载入并开始标注
+                    </button>
+                  </div>
                 </div>
               </section>
             </div>
@@ -1222,15 +1425,19 @@ export default function Home() {
               </select>
             </label>
             <span
-              className={`task-status status-${tasks[currentTaskIndex]?.status ?? "pending"}`}
+              className={`task-status status-${
+                tasks[currentTaskIndex]?.status ?? "pending"
+              }`}
             >
               {tasks[currentTaskIndex]?.status === "completed"
                 ? "已完成"
-                : "标注中"}
+                : tasks[currentTaskIndex]?.status === "in_progress"
+                  ? "标注中"
+                  : "待处理"}
             </span>
             <button
               className="icon-button"
-              disabled={currentTaskIndex === tasks.length - 1}
+              disabled={currentTaskIndex >= tasks.length - 1}
               onClick={() => switchTask(currentTaskIndex + 1)}
             >
               下一条 →
@@ -1359,30 +1566,80 @@ export default function Home() {
               <p>{notice}</p>
             </div>
 
-            <div className="binding-actions">
-              <label>
-                <span>实体类型</span>
-                <select
-                  value={entityType}
-                  onChange={(event) =>
-                    setEntityType(event.target.value as EntityType)
-                  }
+            <div className="binding-controls">
+              <div className="binding-actions">
+                <div className="entity-control">
+                  <div className="entity-label-row">
+                    <label htmlFor="entity-type-select">实体类型</label>
+                    <button
+                      aria-expanded={isCustomEntityEditorOpen}
+                      className="entity-add-button"
+                      onClick={() =>
+                        setIsCustomEntityEditorOpen((current) => !current)
+                      }
+                      type="button"
+                    >
+                      {isCustomEntityEditorOpen ? "收起" : "＋ 自定义"}
+                    </button>
+                  </div>
+                  <select
+                    id="entity-type-select"
+                    value={entityType}
+                    onChange={(event) => setEntityType(event.target.value)}
+                  >
+                    <optgroup label="常用类型">
+                      {BUILT_IN_ENTITY_OPTIONS.map((option) => (
+                        <option key={option.value} value={option.value}>
+                          {option.label}
+                        </option>
+                      ))}
+                    </optgroup>
+                    {customEntityOptions.length > 0 && (
+                      <optgroup label="自定义类型">
+                        {customEntityOptions.map((option) => (
+                          <option key={option.value} value={option.value}>
+                            {option.label}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                  </select>
+                </div>
+                <button
+                  className="button button-primary"
+                  disabled={!activeRegionId || !selectedText}
+                  onClick={bindSelection}
                 >
-                  {ENTITY_OPTIONS.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <button
-                className="button button-primary"
-                disabled={!activeRegionId || !selectedText}
-                onClick={bindSelection}
-              >
-                {activeSegment ? "更新当前标注" : "绑定为标注"}
-                <kbd>Enter</kbd>
-              </button>
+                  {activeSegment ? "更新当前标注" : "绑定为标注"}
+                  <kbd>Enter</kbd>
+                </button>
+              </div>
+              {isCustomEntityEditorOpen && (
+                <div className="custom-entity-editor">
+                  <input
+                    aria-label="自定义实体类型名称"
+                    autoFocus
+                    maxLength={24}
+                    onChange={(event) => setCustomEntityName(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                        addCustomEntityType();
+                      }
+                    }}
+                    placeholder="例如：产品名、日期、机构名"
+                    value={customEntityName}
+                  />
+                  <button
+                    className="button button-dark"
+                    onClick={addCustomEntityType}
+                    type="button"
+                  >
+                    添加并选中
+                  </button>
+                  <small>添加后会自动保存在当前浏览器。</small>
+                </div>
+              )}
             </div>
           </section>
         </div>
@@ -1426,7 +1683,8 @@ export default function Home() {
               </div>
             ) : (
               sortedSegments.map((segment, index) => {
-                const option = entityMap[segment.entityType];
+                const option =
+                  entityMap[segment.entityType] ?? FALLBACK_ENTITY_OPTION;
                 return (
                   <article
                     className={[
@@ -1464,7 +1722,7 @@ export default function Home() {
                           }
                           value={segment.entityType}
                         >
-                          {ENTITY_OPTIONS.map((entity) => (
+                          {entityOptions.map((entity) => (
                             <option key={entity.value} value={entity.value}>
                               {entity.label}
                             </option>
