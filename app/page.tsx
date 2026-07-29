@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import WaveSurfer from "wavesurfer.js";
 import RegionsPlugin from "wavesurfer.js/dist/plugins/regions.esm.js";
 import { baseName, parseManifest } from "./task-manifest";
+import { localized, type Locale, UI_COPY } from "./ui-copy";
 
 type BuiltInEntityType =
   | "person"
@@ -19,7 +20,9 @@ type EntityType = string;
 type EntityOption = {
   value: EntityType;
   label: string;
+  labelJa?: string;
   short: string;
+  shortJa?: string;
   color: string;
   tint: string;
   isCustom?: boolean;
@@ -63,6 +66,7 @@ const DEMO_TEXT =
 const SNAP_GRID_SECONDS = 0.05;
 const MIN_REGION_SECONDS = 0.05;
 const CUSTOM_ENTITY_STORAGE_KEY = "kotoba-align:custom-entity-types";
+const LANGUAGE_STORAGE_KEY = "kotoba-align:language";
 
 const BUILT_IN_ENTITY_OPTIONS: Array<
   EntityOption & { value: BuiltInEntityType }
@@ -70,49 +74,63 @@ const BUILT_IN_ENTITY_OPTIONS: Array<
   {
     value: "person",
     label: "人名",
+    labelJa: "人名",
     short: "人",
+    shortJa: "人",
     color: "#ed684f",
     tint: "rgba(237, 104, 79, 0.22)",
   },
   {
     value: "birthday",
     label: "生日",
+    labelJa: "生年月日",
     short: "生",
+    shortJa: "生",
     color: "#3d7db5",
     tint: "rgba(61, 125, 181, 0.22)",
   },
   {
     value: "address",
     label: "地址",
+    labelJa: "住所",
     short: "址",
+    shortJa: "住",
     color: "#2f8f83",
     tint: "rgba(47, 143, 131, 0.22)",
   },
   {
     value: "phone",
     label: "电话",
+    labelJa: "電話番号",
     short: "话",
+    shortJa: "電",
     color: "#d9992b",
     tint: "rgba(217, 153, 43, 0.24)",
   },
   {
     value: "policy_number",
     label: "保单号",
+    labelJa: "保険証券番号",
     short: "单",
+    shortJa: "証",
     color: "#7b67c7",
     tint: "rgba(123, 103, 199, 0.22)",
   },
   {
     value: "amount",
     label: "金额",
+    labelJa: "金額",
     short: "额",
+    shortJa: "金",
     color: "#b56f2f",
     tint: "rgba(181, 111, 47, 0.22)",
   },
   {
     value: "insurance_company",
     label: "保险公司名",
+    labelJa: "保険会社名",
     short: "司",
+    shortJa: "保",
     color: "#39759b",
     tint: "rgba(57, 117, 155, 0.22)",
   },
@@ -129,11 +147,21 @@ const CUSTOM_ENTITY_STYLES = [
 const FALLBACK_ENTITY_OPTION: EntityOption = {
   value: "custom_unknown",
   label: "自定义类型",
+  labelJa: "カスタム種別",
   short: "自",
+  shortJa: "カ",
   color: "#6d7774",
   tint: "rgba(109, 119, 116, 0.2)",
   isCustom: true,
 };
+
+function entityDisplayLabel(option: EntityOption, locale: Locale) {
+  return locale === "ja" ? option.labelJa ?? option.label : option.label;
+}
+
+function entityDisplayShort(option: EntityOption, locale: Locale) {
+  return locale === "ja" ? option.shortJa ?? option.short : option.short;
+}
 
 function formatTime(milliseconds: number) {
   const totalSeconds = milliseconds / 1000;
@@ -219,6 +247,7 @@ export default function Home() {
   const objectUrlsRef = useRef(new Set<string>());
   const waveReadyRef = useRef(false);
   const zoomRef = useRef(48);
+  const localeRef = useRef<Locale>("zh");
   const entityOptionsRef = useRef<EntityOption[]>(BUILT_IN_ENTITY_OPTIONS);
 
   const [tasks, setTasks] = useState<AnnotationTask[]>([
@@ -233,6 +262,7 @@ export default function Home() {
     },
   ]);
   const [currentTaskIndex, setCurrentTaskIndex] = useState(0);
+  const [locale, setLocale] = useState<Locale>("zh");
   const [taskId, setTaskId] = useState(DEMO_TASK_ID);
   const [referenceText, setReferenceText] = useState(DEMO_TEXT);
   const [audioUrl, setAudioUrl] = useState(DEMO_AUDIO);
@@ -251,9 +281,7 @@ export default function Home() {
   const [currentTimeMs, setCurrentTimeMs] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const [zoom, setZoom] = useState(48);
-  const [notice, setNotice] = useState(
-    "先拖选音频区间，再在参考文本中划选对应文字。",
-  );
+  const [notice, setNotice] = useState(UI_COPY.zh.initialNotice);
   const [savedAt, setSavedAt] = useState<string | null>(null);
   const [hydrated, setHydrated] = useState(false);
   const [setupTaskId, setSetupTaskId] = useState(DEMO_TASK_ID);
@@ -262,6 +290,8 @@ export default function Home() {
   const [pendingManifest, setPendingManifest] = useState<File | null>(null);
   const [pendingBatchAudio, setPendingBatchAudio] = useState<File[]>([]);
   const [isImporting, setIsImporting] = useState(false);
+
+  const copy = UI_COPY[locale];
 
   const entityOptions = useMemo(
     () => [...BUILT_IN_ENTITY_OPTIONS, ...customEntityOptions],
@@ -282,6 +312,12 @@ export default function Home() {
       FALLBACK_ENTITY_OPTION,
     [],
   );
+
+  const changeLocale = (nextLocale: Locale) => {
+    localeRef.current = nextLocale;
+    setLocale(nextLocale);
+    setNotice(UI_COPY[nextLocale].initialNotice);
+  };
 
   const activeSegment = useMemo(
     () => segments.find((segment) => segment.id === activeRegionId) ?? null,
@@ -443,6 +479,12 @@ export default function Home() {
 
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => {
+      const storedLocale = window.localStorage.getItem(LANGUAGE_STORAGE_KEY);
+      if (storedLocale === "ja" || storedLocale === "zh") {
+        setLocale(storedLocale);
+        setNotice(UI_COPY[storedLocale].initialNotice);
+      }
+
       const storedEntityOptions = window.localStorage.getItem(
         CUSTOM_ENTITY_STORAGE_KEY,
       );
@@ -492,6 +534,17 @@ export default function Home() {
       urls.clear();
     };
   }, []);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    localeRef.current = locale;
+    window.localStorage.setItem(LANGUAGE_STORAGE_KEY, locale);
+    document.documentElement.lang = locale === "ja" ? "ja" : "zh-CN";
+    document.title =
+      locale === "ja"
+        ? "Kotoba Align — 日本語音声区間アノテーション"
+        : "Kotoba Align — 日语音频区间标注";
+  }, [hydrated, locale]);
 
   useEffect(() => {
     if (!hydrated) return;
@@ -558,7 +611,7 @@ export default function Home() {
           start: segment.startMs / 1000,
           end: segment.endMs / 1000,
           color: style.tint,
-          content: style.short,
+          content: entityDisplayShort(style, localeRef.current),
           drag: true,
           resize: true,
         });
@@ -589,7 +642,13 @@ export default function Home() {
       previousDraftRegionRef.current = region;
       setActiveRegionId(region.id);
       setSelectedText(null);
-      setNotice("音频区间已选择。现在划选对应的参考文本。");
+      setNotice(
+        localized(
+          localeRef.current,
+          "音频区间已选择。现在划选对应的参考文本。",
+          "音声区間を選択しました。対応する参照テキストを選択してください。",
+        ),
+      );
     });
 
     regions.on("region-clicked", (region, event) => {
@@ -597,8 +656,16 @@ export default function Home() {
       setActiveRegionId(region.id);
       setNotice(
         segmentsRef.current.some((segment) => segment.id === region.id)
-          ? "已选中现有标注。拖动边界可调整时间。"
-          : "已选中待绑定区间。请划选参考文本。",
+          ? localized(
+              localeRef.current,
+              "已选中现有标注。拖动边界可调整时间。",
+              "既存のアノテーションを選択しました。境界をドラッグして時間を調整できます。",
+            )
+          : localized(
+              localeRef.current,
+              "已选中待绑定区间。请划选参考文本。",
+              "未登録の区間を選択しました。参照テキストを選択してください。",
+            ),
       );
     });
 
@@ -616,7 +683,13 @@ export default function Home() {
         ),
       );
       if (snapped) {
-        setNotice("边界已吸附到相邻标注或 50 ms 时间网格。");
+        setNotice(
+          localized(
+            localeRef.current,
+            "边界已吸附到相邻标注或 50 ms 时间网格。",
+            "境界を隣接アノテーションまたは50 msグリッドに吸着しました。",
+          ),
+        );
       }
     });
 
@@ -644,6 +717,19 @@ export default function Home() {
   }, [zoom]);
 
   useEffect(() => {
+    for (const region of regionsRef.current?.getRegions() ?? []) {
+      const segment = segmentsRef.current.find(
+        (candidate) => candidate.id === region.id,
+      );
+      if (!segment) continue;
+      const style = entityOptionFor(segment.entityType);
+      region.setOptions({
+        content: entityDisplayShort(style, locale),
+      });
+    }
+  }, [entityOptionFor, locale]);
+
+  useEffect(() => {
     const container = waveformContainerRef.current;
     if (!container) return;
 
@@ -669,7 +755,13 @@ export default function Home() {
       wave.zoom(nextZoom);
       wave.setScroll(timeAtPointer * nextZoom - pointerX);
       setZoom(nextZoom);
-      setNotice("已通过双指捏合缩放波形；缩放中心保持在指针附近。");
+      setNotice(
+        localized(
+          localeRef.current,
+          "已通过双指捏合缩放波形；缩放中心保持在指针附近。",
+          "ピンチ操作で波形を拡大縮小しました。ポインター付近を中心に維持します。",
+        ),
+      );
     };
 
     container.addEventListener("wheel", onWheel, { passive: false });
@@ -686,19 +778,39 @@ export default function Home() {
     setSelectedText(selection);
     setNotice(
       activeRegionId
-        ? "文本已选择。确认实体类型后即可绑定。"
-        : "文本已选择。接下来请在波形上拖出时间区间。",
+        ? localized(
+            locale,
+            "文本已选择。确认实体类型后即可绑定。",
+            "テキストを選択しました。エンティティ種別を確認して登録してください。",
+          )
+        : localized(
+            locale,
+            "文本已选择。接下来请在波形上拖出时间区间。",
+            "テキストを選択しました。続いて波形上で時間区間をドラッグしてください。",
+          ),
     );
   };
 
   const addCustomEntityType = () => {
     const label = customEntityName.trim().replace(/\s+/g, " ");
     if (!label) {
-      setNotice("请输入自定义实体类型名称。");
+      setNotice(
+        localized(
+          locale,
+          "请输入自定义实体类型名称。",
+          "カスタムエンティティ種別名を入力してください。",
+        ),
+      );
       return;
     }
     if (label.length > 24) {
-      setNotice("自定义实体类型名称请控制在 24 个字符以内。");
+      setNotice(
+        localized(
+          locale,
+          "自定义实体类型名称请控制在 24 个字符以内。",
+          "カスタムエンティティ種別名は24文字以内にしてください。",
+        ),
+      );
       return;
     }
 
@@ -709,11 +821,23 @@ export default function Home() {
       setEntityType(existing.value);
       setCustomEntityName("");
       setIsCustomEntityEditorOpen(false);
-      setNotice(`“${existing.label}”已存在，已为你选中。`);
+      setNotice(
+        localized(
+          locale,
+          `“${entityDisplayLabel(existing, locale)}”已存在，已为你选中。`,
+          `「${entityDisplayLabel(existing, locale)}」は登録済みのため、選択しました。`,
+        ),
+      );
       return;
     }
     if (customEntityOptions.length >= 20) {
-      setNotice("当前浏览器最多可保存 20 个自定义实体类型。");
+      setNotice(
+        localized(
+          locale,
+          "当前浏览器最多可保存 20 个自定义实体类型。",
+          "このブラウザにはカスタムエンティティ種別を最大20件まで保存できます。",
+        ),
+      );
       return;
     }
 
@@ -728,6 +852,7 @@ export default function Home() {
       value,
       label,
       short: Array.from(label)[0] ?? "自",
+      shortJa: Array.from(label)[0] ?? "カ",
       ...style,
       isCustom: true,
     };
@@ -737,7 +862,13 @@ export default function Home() {
     setEntityType(value);
     setCustomEntityName("");
     setIsCustomEntityEditorOpen(false);
-    setNotice(`已添加并选中自定义类型“${label}”。`);
+    setNotice(
+      localized(
+        locale,
+        `已添加并选中自定义类型“${label}”。`,
+        `カスタム種別「${label}」を追加して選択しました。`,
+      ),
+    );
   };
 
   const bindSelection = useCallback(() => {
@@ -762,10 +893,22 @@ export default function Home() {
     if (timeOverlap || textOverlap) {
       setNotice(
         timeOverlap && textOverlap
-          ? "这个时间区间和文本范围都与现有标注重叠。"
+          ? localized(
+              locale,
+              "这个时间区间和文本范围都与现有标注重叠。",
+              "時間区間とテキスト範囲の両方が既存のアノテーションと重複しています。",
+            )
           : timeOverlap
-            ? "这个时间区间与现有标注重叠，请调整边界。"
-            : "这段文字已经被其他标注使用，请重新选择。",
+            ? localized(
+                locale,
+                "这个时间区间与现有标注重叠，请调整边界。",
+                "時間区間が既存のアノテーションと重複しています。境界を調整してください。",
+              )
+            : localized(
+                locale,
+                "这段文字已经被其他标注使用，请重新选择。",
+                "このテキストは別のアノテーションで使用されています。選択し直してください。",
+              ),
       );
       return;
     }
@@ -791,26 +934,35 @@ export default function Home() {
     const style = entityOptionFor(entityType);
     region.setOptions({
       color: style.tint,
-      content: style.short,
+      content: entityDisplayShort(style, locale),
     });
     previousDraftRegionRef.current = null;
     setSelectedText(null);
     window.getSelection()?.removeAllRanges();
     setNotice(
       activeSegment
-        ? "标注已更新并保存到本机草稿。"
-        : "标注已绑定并保存。继续拖选下一个音频区间。",
+        ? localized(
+            locale,
+            "标注已更新并保存到本机草稿。",
+            "アノテーションを更新し、ローカル下書きに保存しました。",
+          )
+        : localized(
+            locale,
+            "标注已绑定并保存。继续拖选下一个音频区间。",
+            "アノテーションを登録して保存しました。次の音声区間を選択してください。",
+          ),
     );
   }, [
     activeRegion,
     activeSegment,
     entityOptionFor,
     entityType,
+    locale,
     segments,
     selectedText,
   ]);
 
-  const deleteSegment = (segmentId: string) => {
+  const deleteSegment = useCallback((segmentId: string) => {
     regionsRef.current
       ?.getRegions()
       .find((region) => region.id === segmentId)
@@ -818,8 +970,10 @@ export default function Home() {
     setSegments((current) =>
       current.filter((segment) => segment.id !== segmentId),
     );
-    setNotice("标注已删除。");
-  };
+    setNotice(
+      localized(locale, "标注已删除。", "アノテーションを削除しました。"),
+    );
+  }, [locale]);
 
   const changeEntityType = (
     segmentId: string,
@@ -840,7 +994,10 @@ export default function Home() {
     regionsRef.current
       ?.getRegions()
       .find((region) => region.id === segmentId)
-      ?.setOptions({ color: style.tint, content: style.short });
+      ?.setOptions({
+        color: style.tint,
+        content: entityDisplayShort(style, locale),
+      });
   };
 
   const selectSegment = (segment: Segment) => {
@@ -852,7 +1009,13 @@ export default function Home() {
     if (region) {
       waveRef.current?.setTime(region.start);
     }
-    setNotice("已选中标注。可拖动波形边界或重新划选文本后更新。");
+    setNotice(
+      localized(
+        locale,
+        "已选中标注。可拖动波形边界或重新划选文本后更新。",
+        "アノテーションを選択しました。波形境界またはテキスト選択を変更して更新できます。",
+      ),
+    );
   };
 
   const snapshotCurrentTask = (
@@ -915,8 +1078,16 @@ export default function Home() {
     loadTask(nextTasks[targetIndex], targetIndex);
     setNotice(
       completeCurrent
-        ? "当前任务已标记完成，已进入下一条。"
-        : `已切换到任务 ${nextTasks[targetIndex].id}。`,
+        ? localized(
+            locale,
+            "当前任务已标记完成，已进入下一条。",
+            "現在のタスクを完了にし、次のタスクへ移動しました。",
+          )
+        : localized(
+            locale,
+            `已切换到任务 ${nextTasks[targetIndex].id}。`,
+            `タスク ${nextTasks[targetIndex].id} に切り替えました。`,
+          ),
     );
   };
 
@@ -948,13 +1119,25 @@ export default function Home() {
 
   const applyTaskSetup = () => {
     if (!setupTaskId.trim() || !setupText.trim() || !pendingAudio) {
-      setNotice("任务编号、音频文件和参考文本不能为空。");
+      setNotice(
+        localized(
+          locale,
+          "任务编号、音频文件和参考文本不能为空。",
+          "タスクID、音声ファイル、参照テキストはすべて必須です。",
+        ),
+      );
       return;
     }
 
     if (
       (segments.length > 0 || tasks.some((task) => task.segments.length > 0)) &&
-      !window.confirm("载入单条任务会替换当前任务列表，是否继续？")
+      !window.confirm(
+        localized(
+          locale,
+          "载入单条任务会替换当前任务列表，是否继续？",
+          "1件のタスクを読み込むと現在のタスクリストが置き換えられます。続行しますか？",
+        ),
+      )
     ) {
       return;
     }
@@ -975,18 +1158,36 @@ export default function Home() {
     setTasks([nextTask]);
     loadTask(nextTask, 0);
     setPendingAudio(null);
-    setNotice("任务已载入。拖选音频区间开始标注。");
+    setNotice(
+      localized(
+        locale,
+        "任务已载入。拖选音频区间开始标注。",
+        "タスクを読み込みました。音声区間をドラッグしてアノテーションを開始してください。",
+      ),
+    );
   };
 
   const importBatch = async () => {
     if (!pendingManifest || pendingBatchAudio.length === 0) {
-      setNotice("请先选择一份任务清单和对应的全部音频文件。");
+      setNotice(
+        localized(
+          locale,
+          "请先选择一份任务清单和对应的全部音频文件。",
+          "タスクリストと対応するすべての音声ファイルを選択してください。",
+        ),
+      );
       return;
     }
 
     if (
       (segments.length > 0 || tasks.some((task) => task.segments.length > 0)) &&
-      !window.confirm("批量载入会替换当前任务列表，是否继续？")
+      !window.confirm(
+        localized(
+          locale,
+          "批量载入会替换当前任务列表，是否继续？",
+          "一括読み込みを行うと現在のタスクリストが置き換えられます。続行しますか？",
+        ),
+      )
     ) {
       return;
     }
@@ -996,18 +1197,31 @@ export default function Home() {
       const rows = parseManifest(
         pendingManifest.name,
         await pendingManifest.text(),
+        locale,
       );
       const duplicateIds = rows
         .map((row) => row.audioId)
         .filter((id, index, all) => all.indexOf(id) !== index);
       if (duplicateIds.length > 0) {
-        throw new Error(`任务编号重复：${[...new Set(duplicateIds)].join("、")}`);
+        throw new Error(
+          localized(
+            locale,
+            `任务编号重复：${[...new Set(duplicateIds)].join("、")}`,
+            `タスクIDが重複しています：${[...new Set(duplicateIds)].join("、")}`,
+          ),
+        );
       }
 
       const audioByName = new Map<string, File>();
       for (const file of pendingBatchAudio) {
         if (audioByName.has(file.name)) {
-          throw new Error(`存在同名音频文件：${file.name}`);
+          throw new Error(
+            localized(
+              locale,
+              `存在同名音频文件：${file.name}`,
+              `同名の音声ファイルがあります：${file.name}`,
+            ),
+          );
         }
         audioByName.set(file.name, file);
       }
@@ -1021,14 +1235,26 @@ export default function Home() {
           .map((row) => baseName(row.audioFile))
           .join("、");
         throw new Error(
-          `有 ${missing.length} 个音频未匹配：${examples}${missing.length > 4 ? "…" : ""}`,
+          localized(
+            locale,
+            `有 ${missing.length} 个音频未匹配：${examples}${missing.length > 4 ? "…" : ""}`,
+            `${missing.length}件の音声を照合できませんでした：${examples}${missing.length > 4 ? "…" : ""}`,
+          ),
         );
       }
 
       revokeImportedAudioUrls();
       const nextTasks = rows.map((row, index): AnnotationTask => {
         const file = audioByName.get(baseName(row.audioFile));
-        if (!file) throw new Error(`无法读取音频：${row.audioFile}`);
+        if (!file) {
+          throw new Error(
+            localized(
+              locale,
+              `无法读取音频：${row.audioFile}`,
+              `音声を読み込めません：${row.audioFile}`,
+            ),
+          );
+        }
         const url = URL.createObjectURL(file);
         objectUrlsRef.current.add(url);
         const draft = savedDraftForTask(row.audioId, row.referenceText);
@@ -1051,13 +1277,31 @@ export default function Home() {
         (task) => task.segments.length > 0,
       ).length;
       setNotice(
-        `已批量载入 ${nextTasks.length} 条任务，音频均已匹配${
-          restoredCount > 0 ? `，并恢复 ${restoredCount} 条本机草稿` : ""
-        }。`,
+        localized(
+          locale,
+          `已批量载入 ${nextTasks.length} 条任务，音频均已匹配${
+            restoredCount > 0 ? `，并恢复 ${restoredCount} 条本机草稿` : ""
+          }。`,
+          `${nextTasks.length}件のタスクを一括読み込みし、音声を照合しました${
+            restoredCount > 0
+              ? `。ローカル下書き${restoredCount}件も復元しました`
+              : ""
+          }。`,
+        ),
       );
     } catch (error) {
       setNotice(
-        error instanceof Error ? `批量载入失败：${error.message}` : "批量载入失败。",
+        error instanceof Error
+          ? localized(
+              locale,
+              `批量载入失败：${error.message}`,
+              `一括読み込みに失敗しました：${error.message}`,
+            )
+          : localized(
+              locale,
+              "批量载入失败。",
+              "一括読み込みに失敗しました。",
+            ),
       );
     } finally {
       setIsImporting(false);
@@ -1102,7 +1346,13 @@ export default function Home() {
     const current = snapshotCurrentTask();
     downloadJson(annotationPayload(current), `${taskId}.annotation.json`);
     setTasks(mergedTasks());
-    setNotice("当前任务 JSON 已生成。原始音频没有被修改。");
+    setNotice(
+      localized(
+        locale,
+        "当前任务 JSON 已生成。原始音频没有被修改。",
+        "現在のタスクのJSONを生成しました。元の音声は変更されていません。",
+      ),
+    );
   };
 
   const exportAllJson = () => {
@@ -1117,7 +1367,13 @@ export default function Home() {
       },
       "kotoba-align.annotations.json",
     );
-    setNotice(`已导出 ${currentTasks.length} 条任务的整批 JSON。`);
+    setNotice(
+      localized(
+        locale,
+        `已导出 ${currentTasks.length} 条任务的整批 JSON。`,
+        `${currentTasks.length}件のタスクを一括JSONとして出力しました。`,
+      ),
+    );
   };
 
   const downloadManifestTemplate = () => {
@@ -1136,12 +1392,24 @@ export default function Home() {
 
   const completeAndNext = () => {
     if (segments.length === 0) {
-      setNotice("当前任务还没有标注，完成前请至少绑定一个区间。");
+      setNotice(
+        localized(
+          locale,
+          "当前任务还没有标注，完成前请至少绑定一个区间。",
+          "現在のタスクにはアノテーションがありません。完了前に1区間以上登録してください。",
+        ),
+      );
       return;
     }
     if (
       (conflicts.timeOverlap || conflicts.textOverlap) &&
-      !window.confirm("当前任务存在重叠标注，仍要标记完成吗？")
+      !window.confirm(
+        localized(
+          locale,
+          "当前任务存在重叠标注，仍要标记完成吗？",
+          "現在のタスクに重複するアノテーションがあります。それでも完了にしますか？",
+        ),
+      )
     ) {
       return;
     }
@@ -1153,13 +1421,25 @@ export default function Home() {
 
     const nextTasks = mergedTasks("completed");
     setTasks(nextTasks);
-    setNotice("最后一条任务已标记完成，可以整批导出 JSON。");
+    setNotice(
+      localized(
+        locale,
+        "最后一条任务已标记完成，可以整批导出 JSON。",
+        "最後のタスクを完了にしました。一括JSONを出力できます。",
+      ),
+    );
   };
 
   const clearSegments = () => {
     if (
       segments.length > 0 &&
-      !window.confirm("确定清空当前任务的全部标注吗？")
+      !window.confirm(
+        localized(
+          locale,
+          "确定清空当前任务的全部标注吗？",
+          "現在のタスクのアノテーションをすべて削除しますか？",
+        ),
+      )
     ) {
       return;
     }
@@ -1167,7 +1447,13 @@ export default function Home() {
     setSegments([]);
     setActiveRegionId(null);
     setSelectedText(null);
-    setNotice("当前任务的标注已清空。");
+    setNotice(
+      localized(
+        locale,
+        "当前任务的标注已清空。",
+        "現在のタスクのアノテーションをすべて削除しました。",
+      ),
+    );
   };
 
   useEffect(() => {
@@ -1197,7 +1483,13 @@ export default function Home() {
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeRegionId, activeSegment, bindSelection, selectedText]);
+  }, [
+    activeRegionId,
+    activeSegment,
+    bindSelection,
+    deleteSegment,
+    selectedText,
+  ]);
 
   const renderedText = Array.from(referenceText).map((character, index) => {
     const segment = segments.find(
@@ -1247,23 +1539,47 @@ export default function Home() {
           </div>
           <div>
             <strong>Kotoba Align</strong>
-            <span>日语音频区间标注</span>
+            <span>{copy.appSubtitle}</span>
           </div>
         </div>
 
-        <div className="task-progress" aria-label="任务进度">
-          <span>{completedTaskCount} 条已完成</span>
+        <div className="task-progress" aria-label={copy.taskProgressLabel}>
+          <span>
+            {completedTaskCount} {copy.tasksCompletedSuffix}
+          </span>
           <strong>{currentTaskIndex + 1}</strong>
           <span>/ {tasks.length}</span>
         </div>
 
         <div className="topbar-actions">
+          <div
+            aria-label={copy.languageLabel}
+            className="language-switch"
+            role="group"
+          >
+            <button
+              aria-pressed={locale === "zh"}
+              className={locale === "zh" ? "is-active" : ""}
+              onClick={() => changeLocale("zh")}
+              type="button"
+            >
+              中文
+            </button>
+            <button
+              aria-pressed={locale === "ja"}
+              className={locale === "ja" ? "is-active" : ""}
+              onClick={() => changeLocale("ja")}
+              type="button"
+            >
+              日本語
+            </button>
+          </div>
           <span className="save-state">
             <i aria-hidden="true" />
-            {savedAt ? `${savedAt} 已保存` : "本机草稿"}
+            {savedAt ? `${savedAt} ${copy.savedSuffix}` : copy.localDraft}
           </span>
           <button className="button button-ghost" onClick={exportAllJson}>
-            整批导出
+            {copy.exportAll}
           </button>
         </div>
       </header>
@@ -1272,29 +1588,27 @@ export default function Home() {
         <div className="workspace-main">
           <details className="task-setup">
             <summary>
-              <span>导入标注任务</span>
-              <small>支持单条或最多约 500 条批量载入</small>
+              <span>{copy.importTasks}</span>
+              <small>{copy.importSummary}</small>
             </summary>
             <div className="import-panels">
               <section className="batch-import-panel">
                 <div className="import-panel-heading">
                   <div>
-                    <strong>批量导入</strong>
-                    <span>
-                      清单按文件名匹配音频，文件只在当前浏览器中读取
-                    </span>
+                    <strong>{copy.batchImport}</strong>
+                    <span>{copy.batchImportDescription}</span>
                   </div>
                   <button
                     className="text-button"
                     onClick={downloadManifestTemplate}
                     type="button"
                   >
-                    下载 CSV 模板
+                    {copy.downloadCsvTemplate}
                   </button>
                 </div>
                 <div className="batch-import-grid">
                   <label>
-                    <span>任务清单（CSV / JSON / JSONL）</span>
+                    <span>{copy.manifestLabel}</span>
                     <input
                       accept=".csv,.json,.jsonl"
                       onChange={(event) =>
@@ -1304,7 +1618,7 @@ export default function Home() {
                     />
                   </label>
                   <label>
-                    <span>选择全部音频（可多选）</span>
+                    <span>{copy.batchAudioLabel}</span>
                     <input
                       accept="audio/*"
                       multiple
@@ -1321,33 +1635,33 @@ export default function Home() {
                     disabled={isImporting}
                     onClick={importBatch}
                   >
-                    {isImporting ? "正在读取…" : "批量载入任务"}
+                    {isImporting ? copy.importing : copy.loadBatch}
                   </button>
                 </div>
                 <p className="manifest-hint">
-                  必填字段：audio_id、audio_file、reference_text。已选择{" "}
-                  {pendingBatchAudio.length} 个音频文件。
+                  {copy.manifestRequired} {copy.selectedAudioPrefix}{" "}
+                  {pendingBatchAudio.length} {copy.selectedAudioSuffix}
                 </p>
               </section>
 
               <section className="single-import-panel">
                 <div className="import-panel-heading">
                   <div>
-                    <strong>单条导入</strong>
-                    <span>适合临时补充、返工或快速试标</span>
+                    <strong>{copy.singleImport}</strong>
+                    <span>{copy.singleImportDescription}</span>
                   </div>
                 </div>
                 <div className="task-setup-grid">
                   <label className="setup-id">
-                    <span>任务编号</span>
+                    <span>{copy.taskId}</span>
                     <input
-                      placeholder="例如：JP_0001"
+                      placeholder={copy.taskIdPlaceholder}
                       value={setupTaskId}
                       onChange={(event) => setSetupTaskId(event.target.value)}
                     />
                   </label>
                   <div className="setup-audio">
-                    <span className="setup-field-label">音频文件</span>
+                    <span className="setup-field-label">{copy.audioFile}</span>
                     <label className="file-picker">
                       <input
                         accept="audio/*"
@@ -1356,7 +1670,9 @@ export default function Home() {
                         }
                         type="file"
                       />
-                      <span className="file-picker-action">选择文件</span>
+                      <span className="file-picker-action">
+                        {copy.chooseFile}
+                      </span>
                       <span
                         className={[
                           "file-picker-name",
@@ -1366,21 +1682,21 @@ export default function Home() {
                           .join(" ")}
                         title={pendingAudio?.name}
                       >
-                        {pendingAudio?.name ?? "尚未选择音频"}
+                        {pendingAudio?.name ?? copy.noAudioSelected}
                       </span>
                     </label>
                   </div>
                   <label className="setup-text">
-                    <span>完整参考文本</span>
+                    <span>{copy.fullReferenceText}</span>
                     <textarea
-                      placeholder="粘贴与音频对应的完整参考文本"
+                      placeholder={copy.referencePlaceholder}
                       rows={4}
                       value={setupText}
                       onChange={(event) => setSetupText(event.target.value)}
                     />
                   </label>
                   <div className="single-import-footer">
-                    <span>音频仅在当前浏览器读取，不会上传服务器。</span>
+                    <span>{copy.audioLocalOnly}</span>
                     <button
                       className="button button-dark"
                       disabled={
@@ -1390,7 +1706,7 @@ export default function Home() {
                       }
                       onClick={applyTaskSetup}
                     >
-                      载入并开始标注
+                      {copy.loadAndStart}
                     </button>
                   </div>
                 </div>
@@ -1398,16 +1714,19 @@ export default function Home() {
             </div>
           </details>
 
-          <section className="task-navigator" aria-label="批量任务导航">
+          <section
+            className="task-navigator"
+            aria-label={copy.taskNavigatorLabel}
+          >
             <button
               className="icon-button"
               disabled={currentTaskIndex === 0}
               onClick={() => switchTask(currentTaskIndex - 1)}
             >
-              ← 上一条
+              {copy.previousTask}
             </button>
             <label>
-              <span>当前任务</span>
+              <span>{copy.currentTask}</span>
               <select
                 onChange={(event) => switchTask(Number(event.target.value))}
                 value={currentTaskIndex}
@@ -1416,10 +1735,10 @@ export default function Home() {
                   <option key={`${task.id}-${index}`} value={index}>
                     {index + 1}. {task.id} ·{" "}
                     {task.status === "completed"
-                      ? "已完成"
+                      ? copy.completed
                       : task.status === "in_progress"
-                        ? "标注中"
-                        : "待处理"}
+                        ? copy.inProgress
+                        : copy.pending}
                   </option>
                 ))}
               </select>
@@ -1430,17 +1749,17 @@ export default function Home() {
               }`}
             >
               {tasks[currentTaskIndex]?.status === "completed"
-                ? "已完成"
+                ? copy.completed
                 : tasks[currentTaskIndex]?.status === "in_progress"
-                  ? "标注中"
-                  : "待处理"}
+                  ? copy.inProgress
+                  : copy.pending}
             </span>
             <button
               className="icon-button"
               disabled={currentTaskIndex >= tasks.length - 1}
               onClick={() => switchTask(currentTaskIndex + 1)}
             >
-              下一条 →
+              {copy.nextTask}
             </button>
           </section>
 
@@ -1448,10 +1767,10 @@ export default function Home() {
             <div className="section-heading">
               <div>
                 <span className="eyebrow">REFERENCE TEXT</span>
-                <h1>划选与音频对应的文字</h1>
+                <h1>{copy.referenceHeading}</h1>
               </div>
               <div className="coverage">
-                <span>已关联字符</span>
+                <span>{copy.linkedCharacters}</span>
                 <strong>
                   {annotatedCharacters}
                   <small> / {referenceText.length}</small>
@@ -1460,7 +1779,7 @@ export default function Home() {
             </div>
 
             <div
-              aria-label="日语参考文本"
+              aria-label={copy.referenceAria}
               className="reference-text"
               onMouseUp={selectReferenceText}
               ref={referenceRef}
@@ -1469,14 +1788,15 @@ export default function Home() {
             </div>
 
             <div className="selection-strip">
-              <span className="selection-label">当前文字</span>
+              <span className="selection-label">{copy.currentText}</span>
               <strong>
                 {selectedText?.text ??
-                  (activeSegment?.text || "请用鼠标划选参考文本")}
+                  (activeSegment?.text || copy.selectReferenceText)}
               </strong>
               {selectedText && (
                 <span className="selection-offset">
-                  字符 {selectedText.start}–{selectedText.end}
+                  {copy.characterPrefix} {selectedText.start}–
+                  {selectedText.end}
                 </span>
               )}
             </div>
@@ -1497,14 +1817,14 @@ export default function Home() {
             <div className="waveform-frame">
               <div className="waveform" ref={waveformContainerRef} />
               <div className="waveform-hint">
-                拖动创建区间 · 边界自动吸附 · 双指捏合缩放
+                {copy.waveformHint}
               </div>
             </div>
 
             <div className="transport">
               <div className="transport-buttons">
                 <button
-                  aria-label="后退 0.5 秒"
+                  aria-label={copy.backHalfSecond}
                   className="icon-button"
                   onClick={() =>
                     waveRef.current?.setTime(
@@ -1519,10 +1839,10 @@ export default function Home() {
                   onClick={() => waveRef.current?.playPause()}
                 >
                   <span aria-hidden="true">{isPlaying ? "Ⅱ" : "▶"}</span>
-                  {isPlaying ? "暂停" : "播放"}
+                  {isPlaying ? copy.pause : copy.play}
                 </button>
                 <button
-                  aria-label="前进 0.5 秒"
+                  aria-label={copy.forwardHalfSecond}
                   className="icon-button"
                   onClick={() =>
                     waveRef.current?.setTime(
@@ -1537,14 +1857,14 @@ export default function Home() {
                   disabled={!activeRegionId}
                   onClick={() => activeRegion()?.play()}
                 >
-                  播放当前区间
+                  {copy.playRegion}
                 </button>
               </div>
 
               <label className="zoom-control">
-                <span>缩放</span>
+                <span>{copy.zoom}</span>
                 <input
-                  aria-label="波形缩放"
+                  aria-label={copy.zoomAria}
                   max="320"
                   min="24"
                   onChange={(event) => {
@@ -1562,7 +1882,7 @@ export default function Home() {
           <section className="binding-panel">
             <div>
               <span className="eyebrow">BIND SELECTION</span>
-              <h2>将时间区间与文字绑定</h2>
+              <h2>{copy.bindHeading}</h2>
               <p>{notice}</p>
             </div>
 
@@ -1570,7 +1890,7 @@ export default function Home() {
               <div className="binding-actions">
                 <div className="entity-control">
                   <div className="entity-label-row">
-                    <label htmlFor="entity-type-select">实体类型</label>
+                    <label htmlFor="entity-type-select">{copy.entityType}</label>
                     <button
                       aria-expanded={isCustomEntityEditorOpen}
                       className="entity-add-button"
@@ -1579,7 +1899,9 @@ export default function Home() {
                       }
                       type="button"
                     >
-                      {isCustomEntityEditorOpen ? "收起" : "＋ 自定义"}
+                      {isCustomEntityEditorOpen
+                        ? copy.collapse
+                        : copy.addCustom}
                     </button>
                   </div>
                   <select
@@ -1587,18 +1909,18 @@ export default function Home() {
                     value={entityType}
                     onChange={(event) => setEntityType(event.target.value)}
                   >
-                    <optgroup label="常用类型">
+                    <optgroup label={copy.commonTypes}>
                       {BUILT_IN_ENTITY_OPTIONS.map((option) => (
                         <option key={option.value} value={option.value}>
-                          {option.label}
+                          {entityDisplayLabel(option, locale)}
                         </option>
                       ))}
                     </optgroup>
                     {customEntityOptions.length > 0 && (
-                      <optgroup label="自定义类型">
+                      <optgroup label={copy.customTypes}>
                         {customEntityOptions.map((option) => (
                           <option key={option.value} value={option.value}>
-                            {option.label}
+                            {entityDisplayLabel(option, locale)}
                           </option>
                         ))}
                       </optgroup>
@@ -1610,14 +1932,16 @@ export default function Home() {
                   disabled={!activeRegionId || !selectedText}
                   onClick={bindSelection}
                 >
-                  {activeSegment ? "更新当前标注" : "绑定为标注"}
+                  {activeSegment
+                    ? copy.updateAnnotation
+                    : copy.bindAnnotation}
                   <kbd>Enter</kbd>
                 </button>
               </div>
               {isCustomEntityEditorOpen && (
                 <div className="custom-entity-editor">
                   <input
-                    aria-label="自定义实体类型名称"
+                    aria-label={copy.customEntityName}
                     autoFocus
                     maxLength={24}
                     onChange={(event) => setCustomEntityName(event.target.value)}
@@ -1627,7 +1951,7 @@ export default function Home() {
                         addCustomEntityType();
                       }
                     }}
-                    placeholder="例如：产品名、日期、机构名"
+                    placeholder={copy.customEntityPlaceholder}
                     value={customEntityName}
                   />
                   <button
@@ -1635,9 +1959,9 @@ export default function Home() {
                     onClick={addCustomEntityType}
                     type="button"
                   >
-                    添加并选中
+                    {copy.addAndSelect}
                   </button>
-                  <small>添加后会自动保存在当前浏览器。</small>
+                  <small>{copy.customSavedHint}</small>
                 </div>
               )}
             </div>
@@ -1648,18 +1972,18 @@ export default function Home() {
           <div className="rail-heading">
             <div>
               <span className="eyebrow">ANNOTATIONS</span>
-              <h2>已完成标注</h2>
+              <h2>{copy.annotationsHeading}</h2>
             </div>
             <span className="count-badge">{segments.length}</span>
           </div>
 
           <div className="summary-grid">
             <div>
-              <span>标注时长</span>
+              <span>{copy.annotatedDuration}</span>
               <strong>{(annotatedDuration / 1000).toFixed(1)}s</strong>
             </div>
             <div>
-              <span>数据状态</span>
+              <span>{copy.dataStatus}</span>
               <strong
                 className={
                   conflicts.timeOverlap || conflicts.textOverlap
@@ -1668,8 +1992,8 @@ export default function Home() {
                 }
               >
                 {conflicts.timeOverlap || conflicts.textOverlap
-                  ? "需检查"
-                  : "正常"}
+                  ? copy.needsReview
+                  : copy.normal}
               </strong>
             </div>
           </div>
@@ -1678,8 +2002,8 @@ export default function Home() {
             {sortedSegments.length === 0 ? (
               <div className="empty-state">
                 <div aria-hidden="true">01</div>
-                <h3>还没有标注</h3>
-                <p>拖选波形，再划选参考文本，即可生成第一条。</p>
+                <h3>{copy.noAnnotations}</h3>
+                <p>{copy.noAnnotationsDescription}</p>
               </div>
             ) : (
               sortedSegments.map((segment, index) => {
@@ -1712,7 +2036,11 @@ export default function Home() {
                           {formatTime(segment.endMs)}
                         </span>
                         <select
-                          aria-label={`第 ${index + 1} 条实体类型`}
+                          aria-label={localized(
+                            locale,
+                            `第 ${index + 1} 条实体类型`,
+                            `${index + 1}件目のエンティティ種別`,
+                          )}
                           onClick={(event) => event.stopPropagation()}
                           onChange={(event) =>
                             changeEntityType(
@@ -1724,7 +2052,7 @@ export default function Home() {
                         >
                           {entityOptions.map((entity) => (
                             <option key={entity.value} value={entity.value}>
-                              {entity.label}
+                              {entityDisplayLabel(entity, locale)}
                             </option>
                           ))}
                         </select>
@@ -1738,7 +2066,7 @@ export default function Home() {
                             deleteSegment(segment.id);
                           }}
                         >
-                          删除
+                          {copy.delete}
                         </button>
                       </div>
                     </div>
@@ -1750,16 +2078,16 @@ export default function Home() {
 
           <div className="rail-footer">
             <button className="text-button danger" onClick={clearSegments}>
-              清空标注
+              {copy.clearAnnotations}
             </button>
             <div className="rail-footer-actions">
               <button className="button button-ghost-light" onClick={exportJson}>
-                导出当前
+                {copy.exportCurrent}
               </button>
               <button className="button button-dark" onClick={completeAndNext}>
                 {currentTaskIndex < tasks.length - 1
-                  ? "完成并下一条"
-                  : "标记完成"}
+                  ? copy.completeAndNext
+                  : copy.markComplete}
               </button>
             </div>
           </div>

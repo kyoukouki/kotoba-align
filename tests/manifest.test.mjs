@@ -37,4 +37,8 @@ test("parses JSON wrappers and validates required fields", () => {
     () => parseManifest("bad.jsonl", '{"audio_id":"JP_3"}'),
     /缺少 audio_id、audio_file 或 reference_text/,
   );
+  assert.throws(
+    () => parseManifest("bad.jsonl", '{"audio_id":"JP_3"}', "ja"),
+    /audio_file、または reference_text がありません/,
+  );
 });

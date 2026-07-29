@@ -132,6 +132,32 @@ summary:focus-visible {
   justify-content: flex-end;
 }
 
+.language-switch {
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  border-radius: 7px;
+  display: flex;
+  padding: 2px;
+}
+
+.language-switch button {
+  background: transparent;
+  border: 0;
+  border-radius: 5px;
+  color: #aebbb8;
+  cursor: pointer;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  padding: 7px 8px;
+  white-space: nowrap;
+}
+
+.language-switch button.is-active {
+  background: #fffefa;
+  color: var(--ink);
+}
+
 .save-state {
   align-items: center;
   color: #b7c2c0;
@@ -1131,6 +1157,14 @@ summary:focus-visible {
   .task-progress,
   .save-state {
     display: none;
+  }
+
+  .topbar-actions {
+    gap: 8px;
+  }
+
+  .language-switch button {
+    padding-inline: 6px;
   }
 
   .workspace {
