@@ -5,8 +5,21 @@ export type ManifestRow = {
 };
 
 type RawRow = Record<string, unknown>;
+type ManifestLocale = "zh" | "ja";
 
-function normalizeRow(row: RawRow, index: number): ManifestRow {
+function manifestMessage(
+  locale: ManifestLocale,
+  zhText: string,
+  jaText: string,
+) {
+  return locale === "ja" ? jaText : zhText;
+}
+
+function normalizeRow(
+  row: RawRow,
+  index: number,
+  locale: ManifestLocale,
+): ManifestRow {
   const audioId = String(row.audio_id ?? row.id ?? "").trim();
   const audioFile = String(
     row.audio_file ?? row.audio ?? row.filename ?? "",
@@ -17,7 +30,11 @@ function normalizeRow(row: RawRow, index: number): ManifestRow {
 
   if (!audioId || !audioFile || !referenceText) {
     throw new Error(
-      `第 ${index + 1} 条缺少 audio_id、audio_file 或 reference_text。`,
+      manifestMessage(
+        locale,
+        `第 ${index + 1} 条缺少 audio_id、audio_file 或 reference_text。`,
+        `${index + 1}件目に audio_id、audio_file、または reference_text がありません。`,
+      ),
     );
   }
 
@@ -70,7 +87,11 @@ function parseCsv(source: string): RawRow[] {
   );
 }
 
-export function parseManifest(filename: string, source: string): ManifestRow[] {
+export function parseManifest(
+  filename: string,
+  source: string,
+  locale: ManifestLocale = "zh",
+): ManifestRow[] {
   const extension = filename.toLowerCase().split(".").pop();
   let rawRows: RawRow[];
 
@@ -84,7 +105,13 @@ export function parseManifest(filename: string, source: string): ManifestRow[] {
         ? parsed.tasks
         : parsed;
     if (!Array.isArray(candidate)) {
-      throw new Error("JSON 清单必须是数组，或包含 tasks 数组。");
+      throw new Error(
+        manifestMessage(
+          locale,
+          "JSON 清单必须是数组，或包含 tasks 数组。",
+          "JSONタスクリストは配列、または tasks 配列を含む必要があります。",
+        ),
+      );
     }
     rawRows = candidate as RawRow[];
   } else if (extension === "jsonl") {
@@ -96,11 +123,25 @@ export function parseManifest(filename: string, source: string): ManifestRow[] {
   } else if (extension === "csv") {
     rawRows = parseCsv(source);
   } else {
-    throw new Error("仅支持 .csv、.json 或 .jsonl 清单。");
+    throw new Error(
+      manifestMessage(
+        locale,
+        "仅支持 .csv、.json 或 .jsonl 清单。",
+        ".csv、.json、.jsonl のタスクリストのみ対応しています。",
+      ),
+    );
   }
 
-  if (rawRows.length === 0) throw new Error("清单中没有任务。");
-  return rawRows.map(normalizeRow);
+  if (rawRows.length === 0) {
+    throw new Error(
+      manifestMessage(
+        locale,
+        "清单中没有任务。",
+        "タスクリストにタスクがありません。",
+      ),
+    );
+  }
+  return rawRows.map((row, index) => normalizeRow(row, index, locale));
 }
 
 export function baseName(path: string) {
