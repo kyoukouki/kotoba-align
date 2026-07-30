@@ -549,6 +549,78 @@ summary:focus-visible {
   font-size: 11px;
 }
 
+.reference-heading-actions {
+  align-items: flex-start;
+  display: flex;
+  gap: 18px;
+}
+
+.reference-edit-button {
+  background: rgba(47, 143, 131, 0.08);
+  border: 1px solid rgba(47, 143, 131, 0.22);
+  border-radius: 8px;
+  color: var(--teal);
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 750;
+  padding: 8px 11px;
+  transition:
+    background 140ms ease,
+    transform 140ms ease;
+}
+
+.reference-edit-button:hover {
+  background: rgba(47, 143, 131, 0.14);
+  transform: translateY(-1px);
+}
+
+.reference-editor {
+  margin-top: 20px;
+}
+
+.reference-editor textarea {
+  background:
+    linear-gradient(rgba(22, 41, 39, 0.028) 1px, transparent 1px),
+    #fffefa;
+  background-size: 100% 2.28em;
+  border: 1px solid var(--teal);
+  border-radius: 10px;
+  color: var(--ink);
+  font: inherit;
+  font-size: clamp(17px, 1.8vw, 22px);
+  font-weight: 520;
+  letter-spacing: 0.025em;
+  line-height: 2.28;
+  min-height: 180px;
+  padding: 14px 16px;
+  resize: vertical;
+  width: 100%;
+}
+
+.reference-editor textarea:focus {
+  box-shadow: 0 0 0 3px rgba(47, 143, 131, 0.12);
+  outline: none;
+}
+
+.reference-editor-footer {
+  align-items: center;
+  display: flex;
+  gap: 16px;
+  justify-content: space-between;
+  padding-top: 12px;
+}
+
+.reference-editor-footer > span {
+  color: var(--ink-soft);
+  font-family: var(--font-geist-mono), monospace;
+  font-size: 9px;
+}
+
+.reference-editor-actions {
+  display: flex;
+  gap: 8px;
+}
+
 .reference-text {
   background:
     linear-gradient(rgba(22, 41, 39, 0.028) 1px, transparent 1px);
@@ -1217,6 +1289,19 @@ summary:focus-visible {
   .reference-text {
     font-size: 18px;
     min-height: 120px;
+  }
+
+  .reference-heading-actions {
+    gap: 10px;
+  }
+
+  .reference-editor-footer {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .reference-editor-actions {
+    justify-content: flex-end;
   }
 
   .selection-strip {
