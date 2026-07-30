@@ -265,6 +265,8 @@ export default function Home() {
   const [locale, setLocale] = useState<Locale>("zh");
   const [taskId, setTaskId] = useState(DEMO_TASK_ID);
   const [referenceText, setReferenceText] = useState(DEMO_TEXT);
+  const [referenceDraft, setReferenceDraft] = useState(DEMO_TEXT);
+  const [isEditingReference, setIsEditingReference] = useState(false);
   const [audioUrl, setAudioUrl] = useState(DEMO_AUDIO);
   const [audioName, setAudioName] = useState("demo.wav");
   const [segments, setSegments] = useState<Segment[]>([]);
@@ -509,6 +511,7 @@ export default function Home() {
           };
           if (parsed.referenceText) {
             setReferenceText(parsed.referenceText);
+            setReferenceDraft(parsed.referenceText);
             setSetupText(parsed.referenceText);
           }
           setSegments(validSegments(parsed.segments));
@@ -1043,6 +1046,8 @@ export default function Home() {
     setAudioName(task.audioName);
     setAudioUrl(task.audioUrl);
     setReferenceText(task.referenceText);
+    setReferenceDraft(task.referenceText);
+    setIsEditingReference(false);
     setSegments(task.segments);
     setDurationMs(task.durationMs);
     setCurrentTimeMs(0);
@@ -1456,6 +1461,110 @@ export default function Home() {
     );
   };
 
+  const startReferenceEditing = () => {
+    setReferenceDraft(referenceText);
+    setIsEditingReference(true);
+    setSelectedText(null);
+    window.getSelection()?.removeAllRanges();
+    setNotice(
+      localized(
+        locale,
+        "可以直接修正整段参考文本；保存后会同步到本机草稿和导出数据。",
+        "参照テキストを直接修正できます。保存内容はローカル下書きと出力データに反映されます。",
+      ),
+    );
+  };
+
+  const cancelReferenceEditing = () => {
+    setReferenceDraft(referenceText);
+    setIsEditingReference(false);
+    setNotice(
+      localized(
+        locale,
+        "已取消文本编辑，原内容保持不变。",
+        "テキスト編集をキャンセルしました。元の内容は変更されていません。",
+      ),
+    );
+  };
+
+  const saveReferenceEditing = () => {
+    if (!referenceDraft.trim()) {
+      setNotice(
+        localized(
+          locale,
+          "参考文本不能为空，请补充内容后再保存。",
+          "参照テキストは空にできません。内容を入力してから保存してください。",
+        ),
+      );
+      return;
+    }
+
+    if (referenceDraft === referenceText) {
+      setIsEditingReference(false);
+      setNotice(
+        localized(
+          locale,
+          "文本没有变化，无需保存。",
+          "テキストに変更はありません。",
+        ),
+      );
+      return;
+    }
+
+    const shouldClearAnnotations = segments.length > 0;
+    if (
+      shouldClearAnnotations &&
+      !window.confirm(
+        localized(
+          locale,
+          `修改参考文本会使文字位置发生变化，并清空当前任务已有的 ${segments.length} 条标注。是否继续保存？`,
+          `参照テキストを変更すると文字位置が変わるため、現在の${segments.length}件のアノテーションが削除されます。保存を続けますか？`,
+        ),
+      )
+    ) {
+      return;
+    }
+
+    if (shouldClearAnnotations) {
+      segmentsRef.current = [];
+      regionsRef.current?.clearRegions();
+      setSegments([]);
+      setActiveRegionId(null);
+      previousDraftRegionRef.current = null;
+    }
+
+    setReferenceText(referenceDraft);
+    setSetupText(referenceDraft);
+    setTasks((current) =>
+      current.map((task, index) =>
+        index === currentTaskIndex
+          ? {
+              ...task,
+              referenceText: referenceDraft,
+              segments: shouldClearAnnotations ? [] : segments,
+              status: "in_progress",
+            }
+          : task,
+      ),
+    );
+    setSelectedText(null);
+    setIsEditingReference(false);
+    window.getSelection()?.removeAllRanges();
+    setNotice(
+      shouldClearAnnotations
+        ? localized(
+            locale,
+            "文本已更新；因文字位置变化，当前任务的旧标注已清空。",
+            "テキストを更新しました。文字位置が変わったため、現在のアノテーションは削除されました。",
+          )
+        : localized(
+            locale,
+            "文本已更新并保存到本机草稿。",
+            "テキストを更新し、ローカル下書きに保存しました。",
+          ),
+    );
+  };
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
@@ -1769,37 +1878,95 @@ export default function Home() {
                 <span className="eyebrow">REFERENCE TEXT</span>
                 <h1>{copy.referenceHeading}</h1>
               </div>
-              <div className="coverage">
-                <span>{copy.linkedCharacters}</span>
-                <strong>
-                  {annotatedCharacters}
-                  <small> / {referenceText.length}</small>
-                </strong>
+              <div className="reference-heading-actions">
+                {!isEditingReference && (
+                  <button
+                    className="reference-edit-button"
+                    onClick={startReferenceEditing}
+                    type="button"
+                  >
+                    {copy.editReferenceText}
+                  </button>
+                )}
+                <div className="coverage">
+                  <span>{copy.linkedCharacters}</span>
+                  <strong>
+                    {annotatedCharacters}
+                    <small> / {referenceText.length}</small>
+                  </strong>
+                </div>
               </div>
             </div>
 
-            <div
-              aria-label={copy.referenceAria}
-              className="reference-text"
-              onMouseUp={selectReferenceText}
-              ref={referenceRef}
-            >
-              {renderedText}
-            </div>
+            {isEditingReference ? (
+              <div className="reference-editor">
+                <textarea
+                  aria-label={copy.referenceEditorAria}
+                  autoFocus
+                  onChange={(event) => setReferenceDraft(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Escape") {
+                      event.preventDefault();
+                      cancelReferenceEditing();
+                    }
+                    if (
+                      event.key === "Enter" &&
+                      (event.ctrlKey || event.metaKey)
+                    ) {
+                      event.preventDefault();
+                      saveReferenceEditing();
+                    }
+                  }}
+                  rows={6}
+                  value={referenceDraft}
+                />
+                <div className="reference-editor-footer">
+                  <span>{copy.referenceEditorHint}</span>
+                  <div className="reference-editor-actions">
+                    <button
+                      className="button button-ghost-light"
+                      onClick={cancelReferenceEditing}
+                      type="button"
+                    >
+                      {copy.cancel}
+                    </button>
+                    <button
+                      className="button button-primary"
+                      disabled={!referenceDraft.trim()}
+                      onClick={saveReferenceEditing}
+                      type="button"
+                    >
+                      {copy.saveReferenceText}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <>
+                <div
+                  aria-label={copy.referenceAria}
+                  className="reference-text"
+                  onMouseUp={selectReferenceText}
+                  ref={referenceRef}
+                >
+                  {renderedText}
+                </div>
 
-            <div className="selection-strip">
-              <span className="selection-label">{copy.currentText}</span>
-              <strong>
-                {selectedText?.text ??
-                  (activeSegment?.text || copy.selectReferenceText)}
-              </strong>
-              {selectedText && (
-                <span className="selection-offset">
-                  {copy.characterPrefix} {selectedText.start}–
-                  {selectedText.end}
-                </span>
-              )}
-            </div>
+                <div className="selection-strip">
+                  <span className="selection-label">{copy.currentText}</span>
+                  <strong>
+                    {selectedText?.text ??
+                      (activeSegment?.text || copy.selectReferenceText)}
+                  </strong>
+                  {selectedText && (
+                    <span className="selection-offset">
+                      {copy.characterPrefix} {selectedText.start}–
+                      {selectedText.end}
+                    </span>
+                  )}
+                </div>
+              </>
+            )}
           </section>
 
           <section className="waveform-card">
