@@ -54,6 +54,11 @@ type AnnotationTask = {
   status: TaskStatus;
 };
 
+type ReviewedImportTask = Pick<
+  AnnotationTask,
+  "id" | "audioName" | "referenceText" | "segments" | "durationMs" | "status"
+>;
+
 type Region = ReturnType<
   ReturnType<typeof RegionsPlugin.create>["getRegions"]
 >[number];
@@ -135,6 +140,10 @@ const BUILT_IN_ENTITY_OPTIONS: Array<
     tint: "rgba(57, 117, 155, 0.22)",
   },
 ];
+
+const BUILT_IN_ENTITY_TYPE_SET = new Set(
+  BUILT_IN_ENTITY_OPTIONS.map((option) => option.value),
+);
 
 const CUSTOM_ENTITY_STYLES = [
   { color: "#9b5d86", tint: "rgba(155, 93, 134, 0.22)" },
@@ -235,6 +244,292 @@ function validCustomEntityOptions(value: unknown): EntityOption[] {
     .map((option) => ({ ...option, isCustom: true }));
 }
 
+function parseLocaleText(
+  locale: Locale,
+  zhText: string,
+  jaText: string,
+) {
+  return locale === "ja" ? jaText : zhText;
+}
+
+function toTrimmedString(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const normalized = value.trim();
+  return normalized.length > 0 ? normalized : null;
+}
+
+function toFiniteNumber(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return Math.round(value);
+  }
+  if (typeof value === "string") {
+    const normalized = value.trim();
+    if (!normalized) return null;
+    const num = Number(normalized);
+    return Number.isFinite(num) ? Math.round(num) : null;
+  }
+  return null;
+}
+
+function parseAnnotationSegments(
+  rawSegments: unknown,
+  taskId: string,
+  referenceText: string,
+  locale: Locale,
+): Segment[] {
+  if (!Array.isArray(rawSegments)) return [];
+  return rawSegments.map((item, index) => {
+    if (!item || typeof item !== "object") {
+      throw new Error(
+        parseLocaleText(
+          locale,
+          `任务 ${taskId} 的第 ${index + 1} 条标注不是对象。`,
+          `タスク ${taskId} の${index + 1}件目アノテーションがオブジェクトではありません。`,
+        ),
+      );
+    }
+
+    const candidate = item as Record<string, unknown>;
+    const entityType = toTrimmedString(
+      candidate.entity_type ??
+        candidate.entityType ??
+        candidate.type ??
+        "",
+    );
+    if (!entityType) {
+      throw new Error(
+        parseLocaleText(
+          locale,
+          `任务 ${taskId} 的第 ${index + 1} 条标注缺少 entity_type。`,
+          `タスク ${taskId} の${index + 1}件目アノテーションに entity_type がありません。`,
+        ),
+      );
+    }
+
+    const startMs = toFiniteNumber(
+      candidate.start_ms ??
+        candidate.startMs ??
+        candidate.start ??
+        candidate["start_time"] ??
+        0,
+    );
+    const endMs = toFiniteNumber(
+      candidate.end_ms ??
+        candidate.endMs ??
+        candidate.end ??
+        candidate["end_time"] ??
+        0,
+    );
+    if (startMs === null || endMs === null) {
+      throw new Error(
+        parseLocaleText(
+          locale,
+          `任务 ${taskId} 的第 ${index + 1} 条标注缺少时间边界。`,
+          `タスク ${taskId} の${index + 1}件目アノテーションに時間境界がありません。`,
+        ),
+      );
+    }
+    if (endMs <= startMs) {
+      throw new Error(
+        parseLocaleText(
+          locale,
+          `任务 ${taskId} 的第 ${index + 1} 条标注时间范围不合法。`,
+          `タスク ${taskId} の${index + 1}件目アノテーションの時間範囲が不正です。`,
+        ),
+      );
+    }
+
+    let textStart = toFiniteNumber(
+      candidate.text_start ??
+        candidate.textStart ??
+        candidate.textStartIndex ??
+        candidate.start_char ??
+        candidate.start_position ??
+        candidate.startPos ??
+        null,
+    );
+    let textEnd = toFiniteNumber(
+      candidate.text_end ??
+        candidate.textEnd ??
+        candidate.textEndIndex ??
+        candidate.end_char ??
+        candidate.end_position ??
+        candidate.endPos ??
+        null,
+    );
+    const rawText = toTrimmedString(
+      candidate.text ??
+        candidate.segment ??
+        candidate.surface ??
+        "",
+    );
+
+    if (textStart === null || textEnd === null) {
+      if (!rawText) {
+        throw new Error(
+          parseLocaleText(
+            locale,
+            `任务 ${taskId} 的第 ${index + 1} 条标注缺少文本及文本位置。`,
+            `タスク ${taskId} の${index + 1}件目アノテーションにテキストとテキスト位置がありません。`,
+          ),
+        );
+      }
+      const located = referenceText.indexOf(rawText);
+      if (located < 0) {
+        throw new Error(
+          parseLocaleText(
+            locale,
+            `任务 ${taskId} 的第 ${index + 1} 条标注文本未在参考文本中找到：${rawText}`,
+            `タスク ${taskId} の${index + 1}件目アノテーションの文字列が参照テキスト内に見つかりません：${rawText}`,
+          ),
+        );
+      }
+      textStart = located;
+      textEnd = located + rawText.length;
+    }
+
+    if (textStart === null || textEnd === null || textEnd <= textStart) {
+      throw new Error(
+        parseLocaleText(
+          locale,
+          `任务 ${taskId} 的第 ${index + 1} 条标注文本边界不合法。`,
+          `タスク ${taskId} の${index + 1}件目アノテーションの文字位置が不正です。`,
+        ),
+      );
+    }
+    const maxIndex = referenceText.length;
+    if (textStart < 0 || textEnd > maxIndex) {
+      throw new Error(
+        parseLocaleText(
+          locale,
+          `任务 ${taskId} 的第 ${index + 1} 条标注文本超出参考文本长度。`,
+          `タスク ${taskId} の${index + 1}件目アノテーションが参照テキスト長を超えています。`,
+        ),
+      );
+    }
+
+    const segmentText = rawText || referenceText.slice(textStart, textEnd);
+
+    return {
+      id: toTrimmedString(candidate.id) ?? `${taskId}_${String(index + 1).padStart(3, "0")}`,
+      startMs,
+      endMs,
+      start: textStart,
+      end: textEnd,
+      text: segmentText,
+      entityType,
+      entityLabel: toTrimmedString(
+        candidate.entity_label ??
+          candidate.entityLabel ??
+          candidate.label ??
+          entityType,
+      ) ?? undefined,
+    };
+  });
+}
+
+function parseReviewedAnnotationPayload(
+  source: string,
+  locale: Locale,
+): ReviewedImportTask[] {
+  const parsed = JSON.parse(source);
+  const root =
+    parsed && typeof parsed === "object" && "tasks" in parsed
+      ? (parsed as { tasks?: unknown }).tasks
+      : parsed && typeof parsed === "object" &&
+            ("audio_id" in parsed || "audioId" in parsed || "id" in parsed)
+          ? [parsed]
+          : parsed;
+  if (!Array.isArray(root)) {
+    throw new Error(
+      parseLocaleText(
+        locale,
+        "标注结果 JSON 必须是对象数组（任务数组或 { tasks: [...] }）。",
+        "アノテーションJSONは配列、または { tasks: [...] } 形式である必要があります。",
+      ),
+    );
+  }
+  if (root.length === 0) {
+    throw new Error(
+      parseLocaleText(
+        locale,
+        "标注结果中没有可用任务。",
+        "アノテーション結果に有効なタスクがありません。",
+      ),
+    );
+  }
+
+  return root.map((raw, index) => {
+    if (!raw || typeof raw !== "object") {
+      throw new Error(
+        parseLocaleText(
+          locale,
+          `第 ${index + 1} 个任务不是对象。`,
+          `${index + 1}件目タスクがオブジェクトではありません。`,
+        ),
+      );
+    }
+    const candidate = raw as Record<string, unknown>;
+    const taskId =
+      toTrimmedString(candidate.audio_id) ||
+      toTrimmedString(candidate.id) ||
+      toTrimmedString(candidate.task_id) ||
+      toTrimmedString(candidate.taskId) ||
+      `task_${String(index + 1).padStart(3, "0")}`;
+    const audioName = toTrimmedString(
+      candidate.audio_file ??
+        candidate.audio ??
+        candidate.audioFile ??
+        candidate.audio_name ??
+        `${taskId}.wav`,
+    ) || `${taskId}.wav`;
+    const referenceText = toTrimmedString(
+      candidate.reference_text ??
+        candidate.referenceText ??
+        candidate.text ??
+        candidate.transcript ??
+        candidate.content ??
+        "",
+    );
+    if (!referenceText) {
+      throw new Error(
+        parseLocaleText(
+          locale,
+          `任务 ${taskId} 缺少参考文本 reference_text。`,
+          `タスク ${taskId} のreference_textが不足しています。`,
+        ),
+      );
+    }
+
+    const rawStatus =
+      toTrimmedString(candidate.status)?.toLowerCase() as TaskStatus | null;
+    const status: TaskStatus =
+      rawStatus === "completed" || rawStatus === "in_progress" || rawStatus === "pending"
+        ? rawStatus
+        : "in_progress";
+
+    const durationMs = toFiniteNumber(
+      candidate.duration_ms ??
+        candidate.durationMs ??
+        candidate.duration ??
+        0,
+    );
+    return {
+      id: taskId,
+      audioName,
+      referenceText,
+      segments: parseAnnotationSegments(
+        candidate.segments,
+        taskId,
+        referenceText,
+        locale,
+      ),
+      durationMs: durationMs ?? 0,
+      status,
+    };
+  });
+}
+
 export default function Home() {
   const waveformContainerRef = useRef<HTMLDivElement>(null);
   const referenceRef = useRef<HTMLDivElement>(null);
@@ -291,6 +586,8 @@ export default function Home() {
   const [pendingAudio, setPendingAudio] = useState<File | null>(null);
   const [pendingManifest, setPendingManifest] = useState<File | null>(null);
   const [pendingBatchAudio, setPendingBatchAudio] = useState<File[]>([]);
+  const [pendingReviewedJson, setPendingReviewedJson] = useState<File | null>(null);
+  const [pendingReviewAudio, setPendingReviewAudio] = useState<File[]>([]);
   const [isImporting, setIsImporting] = useState(false);
 
   const copy = UI_COPY[locale];
@@ -1122,6 +1419,190 @@ export default function Home() {
     }
   };
 
+  const addImportedEntityOptions = (tasks: ReviewedImportTask[]) => {
+    const knownTypes = new Set(entityOptionsRef.current.map((option) => option.value));
+    const additions: EntityOption[] = [];
+
+    for (const task of tasks) {
+      for (const segment of task.segments) {
+        const type = segment.entityType;
+        if (
+          BUILT_IN_ENTITY_TYPE_SET.has(type as BuiltInEntityType) ||
+          knownTypes.has(type)
+        ) {
+          continue;
+        }
+
+        const label = segment.entityLabel ?? type;
+        const short = Array.from(label)[0] ?? type.slice(0, 1);
+        const nextStyle = CUSTOM_ENTITY_STYLES[additions.length % CUSTOM_ENTITY_STYLES.length];
+        additions.push({
+          value: type,
+          label,
+          labelJa: label,
+          short,
+          shortJa: short,
+          ...nextStyle,
+          isCustom: true,
+        });
+        knownTypes.add(type);
+      }
+    }
+
+    if (additions.length === 0) return;
+
+    setCustomEntityOptions((current) => {
+      const used = new Set(current.map((option) => option.value));
+      const next = [...current];
+      for (const addition of additions) {
+        if (!used.has(addition.value)) {
+          next.push(addition);
+          used.add(addition.value);
+        }
+      }
+      return next;
+    });
+  };
+
+  const findReviewAudioFile = (
+    taskId: string,
+    audioName: string,
+    byFileName: Map<string, File>,
+    byStem: Map<string, File>,
+  ): File | undefined => {
+    const candidates = new Set<string>();
+    candidates.add(baseName(audioName).toLowerCase());
+    candidates.add(taskId.toLowerCase());
+
+    for (const candidate of candidates) {
+      const byExact = byFileName.get(candidate);
+      if (byExact) return byExact;
+      const byStemMatch = byStem.get(candidate);
+      if (byStemMatch) return byStemMatch;
+    }
+    return undefined;
+  };
+
+  const importReviewedAnnotations = async () => {
+    if (!pendingReviewedJson || pendingReviewAudio.length === 0) {
+      setNotice(
+        localized(
+          locale,
+          "请先选择标注结果 JSON 和对应音频文件。",
+          "先にアノテーション結果JSONと対応する音声ファイルを選択してください。",
+        ),
+      );
+      return;
+    }
+
+    if (
+      (segments.length > 0 || tasks.some((task) => task.segments.length > 0)) &&
+      !window.confirm(
+        localized(
+          locale,
+          "导入标注结果会替换当前任务列表，是否继续？",
+          "アノテーション結果を読み込むと現在のタスクリストが置き換えられます。続行しますか？",
+        ),
+      )
+    ) {
+      return;
+    }
+
+    setIsImporting(true);
+    const createdUrls: string[] = [];
+    try {
+      revokeImportedAudioUrls();
+      const parsed = parseReviewedAnnotationPayload(
+        await pendingReviewedJson.text(),
+        locale,
+      );
+
+      const byFileName = new Map<string, File>();
+      const byStem = new Map<string, File>();
+      for (const file of pendingReviewAudio) {
+        const fileName = file.name.toLowerCase();
+        const stem = baseName(fileName);
+        byFileName.set(fileName, file);
+        byStem.set(stem, file);
+      }
+
+      const unmatched: string[] = [];
+      const nextTasks: AnnotationTask[] = [];
+      for (const item of parsed) {
+        const matchedAudio = findReviewAudioFile(
+          item.id,
+          item.audioName,
+          byFileName,
+          byStem,
+        );
+        if (!matchedAudio) {
+          unmatched.push(item.id);
+          continue;
+        }
+
+        const audioUrl = URL.createObjectURL(matchedAudio);
+        createdUrls.push(audioUrl);
+        nextTasks.push({
+          id: item.id,
+          audioName: matchedAudio.name,
+          audioUrl,
+          referenceText: item.referenceText,
+          segments: item.segments,
+          durationMs: item.durationMs,
+          status:
+            item.status === "completed" && nextTasks.length > 0
+              ? "completed"
+              : "in_progress",
+        });
+      }
+
+      if (unmatched.length > 0) {
+        throw new Error(
+          localized(
+            locale,
+            `有 ${unmatched.length} 条任务未匹配到音频：${unmatched.join("、")}`,
+            `音声を照合できなかったタスクが${unmatched.length}件あります：${unmatched.join("、")}`,
+          ),
+        );
+      }
+
+      for (const createdUrl of createdUrls) {
+        objectUrlsRef.current.add(createdUrl);
+      }
+      addImportedEntityOptions(parsed);
+      setTasks(nextTasks);
+      loadTask(nextTasks[0], 0);
+      setPendingReviewedJson(null);
+      setPendingReviewAudio([]);
+      setNotice(
+        localized(
+          locale,
+          `已读取 ${nextTasks.length} 条标注结果并进入审核。`,
+          `アノテーション結果を ${nextTasks.length} 件読み込み、レビュー状態で表示します。`,
+        ),
+      );
+    } catch (error) {
+      for (const createdUrl of objectUrlsRef.current) {
+        URL.revokeObjectURL(createdUrl);
+      }
+      for (const createdUrl of createdUrls) {
+        URL.revokeObjectURL(createdUrl);
+      }
+      objectUrlsRef.current.clear();
+      setNotice(
+        error instanceof Error
+          ? localized(
+              locale,
+              `读取标注结果失败：${error.message}`,
+              `アノテーション結果の読み込みに失敗しました：${error.message}`,
+            )
+          : localized(locale, "读取标注结果失败。", "アノテーション結果の読み込みに失敗しました。"),
+      );
+    } finally {
+      setIsImporting(false);
+    }
+  };
+
   const applyTaskSetup = () => {
     if (!setupTaskId.trim() || !setupText.trim() || !pendingAudio) {
       setNotice(
@@ -1750,6 +2231,49 @@ export default function Home() {
                 <p className="manifest-hint">
                   {copy.manifestRequired} {copy.selectedAudioPrefix}{" "}
                   {pendingBatchAudio.length} {copy.selectedAudioSuffix}
+                </p>
+              </section>
+
+              <section className="batch-import-panel">
+                <div className="import-panel-heading">
+                  <div>
+                    <strong>{copy.reviewImport}</strong>
+                    <span>{copy.reviewImportDescription}</span>
+                  </div>
+                </div>
+                <div className="batch-import-grid">
+                  <label>
+                    <span>{copy.reviewJsonLabel}</span>
+                    <input
+                      accept=".json"
+                      onChange={(event) =>
+                        setPendingReviewedJson(event.target.files?.[0] ?? null)
+                      }
+                      type="file"
+                    />
+                  </label>
+                  <label>
+                    <span>{copy.reviewAudioLabel}</span>
+                    <input
+                      accept="audio/*"
+                      multiple
+                      onChange={(event) =>
+                        setPendingReviewAudio(Array.from(event.target.files ?? []))
+                      }
+                      type="file"
+                    />
+                  </label>
+                  <button
+                    className="button button-dark"
+                    disabled={isImporting}
+                    onClick={importReviewedAnnotations}
+                  >
+                    {isImporting ? copy.importing : copy.loadReviewed}
+                  </button>
+                </div>
+                <p className="manifest-hint">
+                  {copy.reviewHelpText} {copy.selectedAudioPrefix}{" "}
+                  {pendingReviewAudio.length} {copy.selectedAudioSuffix}
                 </p>
               </section>
 
